@@ -1,0 +1,16 @@
+[Unit]
+Description=AWG Streamlit Web Panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=awgweb
+Group=awgweb
+WorkingDirectory=/home/awgweb
+Environment=HOME=/home/awgweb
+ExecStart=/home/awgweb/venv/bin/streamlit run /home/awgweb/awg_web.py --server.address 0.0.0.0 --server.port 8501 --server.headless true
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
