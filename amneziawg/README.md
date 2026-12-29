@@ -185,6 +185,7 @@ sudo rm ~/awg0-client-phone.conf
 | `sudo awg-client add workpc --split 192.168.1.0/24` | через VPN идут только подсети VPN и домашняя сеть |
 | `sudo awg-client add phone --home [user]` | создаёт клиента и сразу экспортирует конфиг |
 | `sudo awg-client list` | показывает клиентов |
+| `sudo awg-client status` | выводит состояние VPN и клиентов в JSON, его использует веб-панель |
 | `sudo awg-client show phone` | показывает конфиг и QR-код |
 | `sudo awg-client export phone [user]` | копирует конфиг в домашнюю папку пользователя |
 | `sudo awg-client delete phone` | удаляет клиента и закрывает ему доступ |

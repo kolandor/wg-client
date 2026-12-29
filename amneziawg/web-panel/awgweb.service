@@ -11,6 +11,8 @@ Environment=HOME=/home/awgweb
 ExecStart=/home/awgweb/venv/bin/streamlit run /home/awgweb/awg_web.py --server.address 0.0.0.0 --server.port 8501 --server.headless true
 Restart=on-failure
 RestartSec=5
+# Не прерывать обновление системы, если служба перезапустится во время него
+KillMode=process
 
 [Install]
 WantedBy=multi-user.target

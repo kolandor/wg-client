@@ -207,6 +207,10 @@ help_text() {
   echo "      List managed clients (configs found in ${AWG_CLIENT_DIR})."
   echo
 
+  echo "  ${c_green}status${c_reset}"
+  echo "      Print read-only status as JSON (service, clients, traffic, power). Used by the web panel."
+  echo
+
   echo "  ${c_green}show${c_reset} ${c_dim}<name>${c_reset}"
   echo "      Print the client config to stdout and show a QR code (if qrencode is installed)."
   echo
@@ -427,6 +431,77 @@ cmd_list() {
     addr="$(grep -m1 -E '^Address[[:space:]]*=' "$f" | awk -F= '{gsub(/[[:space:]]/,"",$2); print $2}' || true)"
     printf "  ${c_green}%-15s${c_reset}  %-45s  ${c_dim}%s${c_reset}\n" "$name" "${addr:-unknown}" "$f"
   done
+}
+
+# Домашняя подсеть: сеть интерфейса, через который идёт маршрут по умолчанию
+detect_lan_cidr() {
+  local dev
+  dev="$(ip -4 route show default 2>/dev/null | awk '{for (i=1;i<NF;i++) if ($i=="dev") {print $(i+1); exit}}')"
+  [[ -n "$dev" ]] || return 0
+  ip -4 route show dev "$dev" scope link 2>/dev/null | awk '$1 ~ /\// && $1 !~ /^169\.254\./ {print $1; exit}'
+}
+
+# Состояние в JSON. Ничего не меняет и не выводит ключи.
+cmd_status() {
+  need_root
+  ensure_prereqs
+
+  local service="awg-quick@${SERVER_AWG_NIC}"
+  local active="false" enabled="false" iface_up="false" updating="false"
+  local throttled="" dump="" lan
+  systemctl is-active --quiet "$service" 2>/dev/null && active="true"
+  systemctl is-enabled --quiet "$service" 2>/dev/null && enabled="true"
+  dump="$(awg show "${SERVER_AWG_NIC}" dump 2>/dev/null)" && iface_up="true"
+  pgrep -x 'apt|apt-get|dpkg' >/dev/null 2>&1 && updating="true"
+  if command -v vcgencmd >/dev/null 2>&1; then
+    throttled="$(vcgencmd get_throttled 2>/dev/null | sed -n 's/^throttled=\(0x[0-9a-fA-F]*\)$/\1/p' || true)"
+  fi
+  lan="$(detect_lan_cidr || true)"
+
+  printf '{"version":1,"interface":"%s","service_active":%s,"service_enabled":%s,"interface_up":%s,' \
+    "$SERVER_AWG_NIC" "$active" "$enabled" "$iface_up"
+  printf '"updating":%s,"throttled":"%s","lan_cidr":"%s","clients":[' "$updating" "$throttled" "$lan"
+
+  shopt -s nullglob
+  local files=( "$AWG_CLIENT_DIR"/client-*.conf )
+  shopt -u nullglob
+
+  # Источники: awg show dump (связь и трафик), конфиги клиентов, конфиг сервера.
+  # rx и tx считаются со стороны сервера: rx отправил клиент, tx он скачал.
+  awk '
+    function trim(v) { gsub(/^[ \t]+|[ \t\r]+$/, "", v); return v }
+    function value(line) { sub(/^[^=]*=/, "", line); return trim(line) }
+    function add(n) { if (!(n in seen)) { seen[n]=1; order[++count]=n } }
+    FILENAME == "-" {
+      split($0, d, "\t")
+      if (FNR > 1) { hs[d[1]]=d[5]; rx[d[1]]=d[6]; tx[d[1]]=d[7] }
+      next
+    }
+    FILENAME != conf {
+      if (FNR == 1) {
+        name=FILENAME; sub(/^.*\/client-/, "", name); sub(/\.conf$/, "", name)
+        add(name); file[name]=1
+      }
+      if ($0 ~ /^Address[ \t]*=/) addr[name]=value($0)
+      if ($0 ~ /^AllowedIPs[ \t]*=/) mode[name]=(value($0) ~ /(^|[ ,])0\.0\.0\.0\/0/) ? "full" : "split"
+      next
+    }
+    /^### Client / { name=trim(substr($0, 12)); add(name); next }
+    /^\[Interface\]/ { name="" }
+    /^PublicKey[ \t]*=/ && name != "" { key[name]=value($0) }
+    /^AllowedIPs[ \t]*=/ && name != "" { if (!(name in addr)) addr[name]=value($0); name="" }
+    END {
+      for (i=1; i<=count; i++) {
+        n=order[i]
+        if (n !~ /^[a-zA-Z0-9._-]+$/) continue
+        a=addr[n]; gsub(/[^0-9a-fA-F:.,\/]/, "", a)
+        k=key[n]
+        printf "%s{\"name\":\"%s\",\"address\":\"%s\",\"mode\":\"%s\",\"has_file\":%s,\"on_server\":%s,\"handshake\":%.0f,\"rx\":%.0f,\"tx\":%.0f}", \
+          (printed++ ? "," : ""), n, a, mode[n], (n in file) ? "true" : "false", (k != "") ? "true" : "false", hs[k], rx[k], tx[k]
+      }
+    }
+  ' conf="$AWG_CONF" - "${files[@]}" "$AWG_CONF" <<<"$dump"
+  printf ']}\n'
 }
 
 cmd_show() {
@@ -686,6 +761,11 @@ print_backups() {
   done
 }
 
+# Отсортированные имена клиентов из указанного конфига сервера
+client_markers() {
+  sed -n 's/^### Client[[:space:]]*//p' "$1" | LC_ALL=C sort -u
+}
+
 resolve_backup_arg() {
   # Accepts a number (index in list) OR a path (exact filename) from the backup list.
   # Other files are rejected: PostUp from a restored config is executed as root.
@@ -754,6 +834,8 @@ cmd_restore() {
     ui_info "Would restore:"
     echo "  From: ${backup_file}"
     echo "  To:   ${AWG_CONF}"
+    ui_info "Clients to be added: $(LC_ALL=C comm -13 <(client_markers "$AWG_CONF") <(client_markers "$backup_file") | paste -sd' ')"
+    ui_info "Clients to be removed: $(LC_ALL=C comm -23 <(client_markers "$AWG_CONF") <(client_markers "$backup_file") | paste -sd' ')"
     ui_info "Would apply changes to interface ${SERVER_AWG_NIC}."
     return 0
   fi
@@ -912,6 +994,10 @@ main() {
     list|ls)
       shift
       cmd_list
+      ;;
+    status)
+      shift
+      cmd_status
       ;;
     show)
       shift

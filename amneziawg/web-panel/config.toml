@@ -1,0 +1,30 @@
+# Настройки Streamlit для панели AmneziaWG.
+# Устанавливаются в /home/awgweb/.streamlit/config.toml
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+showErrorDetails = "none"
+
+[theme]
+baseRadius = "10px"
+showWidgetBorder = true
+headingFontSizes = ["2rem", "1.6rem", "1.3rem"]
+
+[theme.light]
+primaryColor = "#0f6b62"
+backgroundColor = "#f5f7f5"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#17211f"
+borderColor = "#d3dbd7"
+yellowBackgroundColor = "#fdf0d9"
+yellowTextColor = "#5c3700"
+
+[theme.dark]
+primaryColor = "#14857a"
+backgroundColor = "#131a18"
+secondaryBackgroundColor = "#1d2624"
+textColor = "#e8eeec"
+borderColor = "#35413d"
