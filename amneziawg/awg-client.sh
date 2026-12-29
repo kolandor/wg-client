@@ -220,17 +220,18 @@ help_text() {
   echo "      Delete a managed client: remove peer block from server config + delete local config file."
   echo
 
-  echo "  ${c_green}clean${c_reset} [--dry-run] [--yes]"
+  echo "  ${c_green}clean${c_reset} [--dry-run] [--yes] [--unmanaged]"
   echo "      Cleanup helper:"
   echo "        1) Remove exported temp files in /home/* and /root that were created by this script"
   echo "           (only files with a marker '# Exported by awg-client')."
-  echo "        2) Remove unmanaged peers from server config:"
+  echo "        2) Report unmanaged peers in server config (removed only with --unmanaged):"
   echo "           peers that exist in server config but have NO matching file in ${AWG_CLIENT_DIR}."
   echo "        3) Remove orphan local configs:"
   echo "           files in ${AWG_CLIENT_DIR} that have NO matching marker in server config."
   echo "      Options:"
   echo "        --dry-run   Show what would be removed, without changing anything."
   echo "        --yes       Do not ask for confirmation."
+  echo "        --unmanaged Also remove unmanaged peers (e.g. clients created by the installer)."
   echo
 
   echo "  ${c_green}restore${c_reset} [list] | ${c_dim}<N|backup-file>${c_reset} [--dry-run] [--yes]"
@@ -531,13 +532,15 @@ cmd_clean() {
 
   local dry_run="no"
   local assume_yes="no"
+  local remove_unmanaged="no"
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --dry-run) dry_run="yes"; shift ;;
       --yes) assume_yes="yes"; shift ;;
+      --unmanaged) remove_unmanaged="yes"; shift ;;
       -h|--help)
-        echo "Usage: sudo awg-client clean [--dry-run] [--yes]"
+        echo "Usage: sudo awg-client clean [--dry-run] [--yes] [--unmanaged]"
         return 0
         ;;
       *) die "Unknown option for clean: $1" ;;
@@ -576,7 +579,7 @@ cmd_clean() {
         rm -f -- "$f"
         ui_ok "Removed exported temp file: $f"
       fi
-      ((removed_exports++))
+      removed_exports=$((removed_exports + 1))
     fi
   done
 
@@ -585,7 +588,8 @@ cmd_clean() {
   fi
 
   echo
-  # 2) Remove unmanaged peers: present in server config but missing local managed config
+  # 2) Unmanaged peers: present in server config but missing local managed config.
+  #    They may be working clients created by the installer, so remove only with --unmanaged.
   ui_info "Searching for unmanaged clients in server config (no matching file in ${AWG_CLIENT_DIR}) ..."
   local unmanaged=()
   local name
@@ -601,7 +605,9 @@ cmd_clean() {
     ui_info "No unmanaged clients found."
   else
     ui_warn "Unmanaged clients found: ${unmanaged[*]}"
-    if [[ "$dry_run" == "yes" ]]; then
+    if [[ "$remove_unmanaged" != "yes" ]]; then
+      ui_info "Kept: they may be working clients. Use --unmanaged to remove them."
+    elif [[ "$dry_run" == "yes" ]]; then
       for name in "${unmanaged[@]}"; do
         ui_info "Would remove peer block from server config: ${name}"
       done
@@ -639,7 +645,7 @@ cmd_clean() {
         rm -f -- "$f"
         ui_ok "Removed orphan local config: $f"
       fi
-      ((removed_orphans++))
+      removed_orphans=$((removed_orphans + 1))
     fi
   done
 
