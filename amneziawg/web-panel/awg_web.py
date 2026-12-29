@@ -1,3 +1,4 @@
+import hmac
 import re
 import subprocess
 from dataclasses import dataclass
@@ -7,8 +8,10 @@ from typing import Dict, List, Optional, Tuple
 import streamlit as st
 
 # ========= AUTH (NO DB) =========
-APP_USERNAME = "admin"
-APP_PASSWORD = "change_me_strong_password"  # <-- поменяй
+# Логин и пароль задаются в /home/awgweb/.streamlit/secrets.toml:
+#   [auth]
+#   username = "admin"
+#   password = "..."
 
 # ========= COMMAND SETTINGS =========
 AWG_CLIENT_BIN = "/usr/local/bin/awg-client"
@@ -271,8 +274,22 @@ def ensure_auth_state():
         st.session_state.auth = False
 
 
+def load_credentials() -> Tuple[str, str]:
+    try:
+        auth = st.secrets["auth"]
+        return str(auth["username"]), str(auth["password"])
+    except (FileNotFoundError, KeyError):
+        return "", ""
+
+
 def login_view():
     st.title("AmneziaWG менеджер")
+
+    username, password = load_credentials()
+    if not username or not password:
+        st.error("Вход не настроен: задай username и password в секции [auth] файла .streamlit/secrets.toml.")
+        return
+
     st.write("Вход")
 
     # Enter в пароле сабмитит форму
@@ -282,7 +299,9 @@ def login_view():
         submitted = st.form_submit_button("Войти")
 
     if submitted:
-        if u == APP_USERNAME and p == APP_PASSWORD:
+        user_ok = hmac.compare_digest(u.encode("utf-8"), username.encode("utf-8"))
+        pass_ok = hmac.compare_digest(p.encode("utf-8"), password.encode("utf-8"))
+        if user_ok and pass_ok:
             st.session_state.auth = True
             st.rerun()
         else:
@@ -316,7 +335,7 @@ def add_client_dialog():
 
     col1, col2 = st.columns([1, 1])
     with col1:
-        if st.button("Создать", use_container_width=True):
+        if st.button("Создать", width="stretch"):
             ok, msg = valid_client_name(name)
             if not ok:
                 st.error(msg)
@@ -330,13 +349,15 @@ def add_client_dialog():
                 args += ["--split", lan_cidr.strip()]
 
             res_add = run_awg(args, timeout=90)
-            show_cmd_result(res_add)
             # обновим список после закрытия
             st.session_state.clients_list_cache = None
+            if not res_add.ok:
+                show_cmd_result(res_add)
+                return
             st.rerun()
 
     with col2:
-        if st.button("Отмена", use_container_width=True):
+        if st.button("Отмена", width="stretch"):
             st.rerun()
 
 
@@ -347,10 +368,10 @@ def clients_view():
     # Top controls
     c1, c2, c3 = st.columns([1, 1, 3])
     with c1:
-        if st.button("🔄 Обновить", use_container_width=True):
+        if st.button("🔄 Обновить", width="stretch"):
             st.session_state.clients_list_cache = None
     with c2:
-        if st.button("➕ Добавить", use_container_width=True):
+        if st.button("➕ Добавить", width="stretch"):
             add_client_dialog()
 
     rows, res = load_clients(force=False)
@@ -379,7 +400,7 @@ def clients_view():
         # компактная табличка
         st.dataframe(
             [{"name": r["name"], "addr": r["addr"]} for r in filtered],
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 
@@ -411,7 +432,7 @@ def clients_view():
         btn_col, view_col = st.columns([1, 3], vertical_alignment="top")
 
         with btn_col:
-            if st.button("Показать / Обновить", use_container_width=True):
+            if st.button("Показать / Обновить", width="stretch"):
                 cfg, qr_png, res_show = fetch_client_show(name)
                 cache[name] = {"config": cfg, "qr_png": qr_png, "show_res": res_show}
                 st.session_state.client_cache = cache
@@ -424,24 +445,26 @@ def clients_view():
                     data=cfg.encode("utf-8"),
                     file_name=f"client-{name}.conf",
                     mime="text/plain",
-                    use_container_width=True,
+                    width="stretch",
                 )
             else:
                 st.caption("Скачивание появится после «Показать»")
 
             st.divider()
             confirm = st.checkbox("Подтверждаю удаление")
-            if st.button("Удалить", use_container_width=True):
+            if st.button("Удалить", width="stretch"):
                 if not confirm:
                     st.error("Подтверди удаление чекбоксом.")
                 else:
                     res_del = run_awg(["delete", name], timeout=90)
-                    show_cmd_result(res_del)
-                    cache.pop(name, None)
-                    st.session_state.client_cache = cache
                     st.session_state.clients_list_cache = None
-                    st.session_state.selected_client = None
-                    st.rerun()
+                    if not res_del.ok:
+                        show_cmd_result(res_del)
+                    else:
+                        cache.pop(name, None)
+                        st.session_state.client_cache = cache
+                        st.session_state.selected_client = None
+                        st.rerun()
 
         with view_col:
             show_res: Optional[CmdResult] = entry.get("show_res")
@@ -468,6 +491,14 @@ def clients_view():
 
 
 # ---------- Settings UI ----------
+def confirmed(dry: bool, yes: bool) -> bool:
+    """awg-client ждёт ввода подтверждения, а в панели его ввести негде."""
+    if dry or yes:
+        return True
+    st.error("Отметь «Подтверждаю» для запуска или «dry-run» для проверки без изменений.")
+    return False
+
+
 def settings_view():
     st.header("Settings")
     st.write("Обслуживание сервера и системные операции.")
@@ -481,10 +512,10 @@ def settings_view():
     st.subheader("Maintenance")
     with st.form("maint_form"):
         dry = st.checkbox("dry-run")
-        yes = st.checkbox("--yes (без подтверждения)")
+        yes = st.checkbox("Подтверждаю (--yes)")
         reboot = st.checkbox("--reboot")
         submitted = st.form_submit_button("▶️ Запустить maintenance")
-    if submitted:
+    if submitted and confirmed(dry, yes):
         args = ["maint"]
         if dry:
             args.append("--dry-run")
@@ -504,12 +535,12 @@ def settings_view():
     with st.form("restore_form"):
         target = st.text_input("Номер (N) или путь к backup-файлу")
         dry = st.checkbox("dry-run", key="restore_dry")
-        yes = st.checkbox("--yes", key="restore_yes")
+        yes = st.checkbox("Подтверждаю (--yes)", key="restore_yes")
         submitted = st.form_submit_button("↩️ Restore")
     if submitted:
         if not target.strip():
             st.error("Укажи номер или путь к файлу.")
-        else:
+        elif confirmed(dry, yes):
             args = ["restore", target.strip()]
             if dry:
                 args.append("--dry-run")
@@ -522,9 +553,9 @@ def settings_view():
     st.subheader("Clean")
     with st.form("clean_form"):
         dry = st.checkbox("dry-run", key="clean_dry")
-        yes = st.checkbox("--yes", key="clean_yes")
+        yes = st.checkbox("Подтверждаю (--yes)", key="clean_yes")
         submitted = st.form_submit_button("🧹 Clean")
-    if submitted:
+    if submitted and confirmed(dry, yes):
         args = ["clean"]
         if dry:
             args.append("--dry-run")

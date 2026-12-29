@@ -7,8 +7,14 @@ WG_CONF="/etc/wireguard/${WG_IFACE}.conf"
 WG_CLIENT_DIR="/etc/wireguard/clients"
 WG_NET_PREFIX="10.8.0"                 # 10.8.0.0/24
 WG_SERVER_PUB="/etc/wireguard/server.pub"
-SERVER_ENDPOINT="vpn.example.com:51820"  # <-- замените на свой адрес
+SERVER_ENDPOINT="vpn.example.com:51820"  # пример; свой адрес задайте в /etc/default/wg-client
 CLIENT_DNS="1.1.1.1"
+
+# Локальные настройки (переживают обновление скрипта), например:
+#   SERVER_ENDPOINT="my-home.example.net:51820"
+WG_CLIENT_SETTINGS="/etc/default/wg-client"
+# shellcheck disable=SC1090
+[[ ! -r "$WG_CLIENT_SETTINGS" ]] || source "$WG_CLIENT_SETTINGS"
 # ============================
 
 err() { echo "Error: $*" >&2; exit 1; }
@@ -135,12 +141,15 @@ cmd_add() {
         mode="split"
         lan_cidr="${2:-}"
         [[ -n "$lan_cidr" ]] || err "--split requires LAN_CIDR, e.g. 192.168.1.0/24"
+        [[ "$lan_cidr" =~ ^[0-9a-fA-F:.]+/[0-9]+(,\ *[0-9a-fA-F:.]+/[0-9]+)*$ ]] || err "Invalid LAN_CIDR: $lan_cidr"
         shift 2
         ;;
       -h|--help) help_text; exit 0 ;;
       *) err "Unknown option: $1" ;;
     esac
   done
+
+  [[ "$SERVER_ENDPOINT" != vpn.example.com:* ]] || err "Set your SERVER_ENDPOINT in $WG_CLIENT_SETTINGS first."
 
   mkdir -p "$WG_CLIENT_DIR"
   chmod 700 "$WG_CLIENT_DIR"
@@ -277,9 +286,9 @@ cmd_export() {
   [[ -n "$home_dir" && -d "$home_dir" ]] || err "Home not found for user: $user"
 
   local dst="${home_dir}/client-${name}.conf"
-  cp "$conf_src" "$dst"
-  chown "${user}:${user}" "$dst"
-  chmod 600 "$dst"
+  # Пишем с правами пользователя, а не root: иначе через symlink в его папке
+  # можно было бы перезаписать системный файл.
+  runuser -u "$user" -- sh -c 'umask 077; rm -f -- "$1"; cat > "$1"' sh "$dst" < "$conf_src"
 
   local lan_ip
   lan_ip="$(detect_lan_ip)"
@@ -321,7 +330,11 @@ rewrite_conf_without_peer() {
       sub(/\r$/,""); # на всякий: убираем CRLF
       if (in_peer) {
         buf[++buf_n] = $0;
-        if ($0 ~ "^#[[:space:]]*" name "[[:space:]]*$") has_tag=1;
+        tag = $0;
+        if (sub(/^#[[:space:]]*/, "", tag)) {
+          sub(/[[:space:]]*$/, "", tag);
+          if (tag "" == name "") has_tag=1;
+        }
 
         # Конец блока — пустая строка
         if ($0 ~ "^[[:space:]]*$") {

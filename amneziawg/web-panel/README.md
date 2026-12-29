@@ -7,15 +7,15 @@
 **Результат:** панель `http://192.168.1.92:8501` работает от отдельного пользователя `awgweb` и запускается вместе с системой.
 
 > [!WARNING]
-> Панель рассчитана только на доверенную локальную сеть или VPN. Она работает по HTTP без шифрования, а доступ к ней фактически равен правам root на сервере. **Не пробрасывайте порт 8501 на роутере.**
+> Панель рассчитана только на доверенную локальную сеть или VPN. Она работает по HTTP без шифрования, а вошедший в неё управляет VPN-сервером и видит ключи всех клиентов. **Не пробрасывайте порт 8501 на роутере.**
 
 ## Содержание
 
 1. [Требования](#1-требования)
 2. [Пользователь и права](#2-пользователь-и-права)
 3. [Python и зависимости](#3-python-и-зависимости)
-4. [Настройки Streamlit](#4-настройки-streamlit)
-5. [Установка панели и пароль](#5-установка-панели-и-пароль)
+4. [Пароль и настройки Streamlit](#4-пароль-и-настройки-streamlit)
+5. [Установка панели](#5-установка-панели)
 6. [Пробный запуск](#6-пробный-запуск)
 7. [Автозапуск](#7-автозапуск)
 8. [Доступ и firewall](#8-доступ-и-firewall)
@@ -68,7 +68,7 @@ sudo -u awgweb -H sudo /usr/local/bin/awg-client list
 ```
 
 > [!NOTE]
-> Это ограничение не изолирует панель полностью. `awg-client restore` принимает произвольный файл как конфиг сервера, а конфиг может содержать команды, которые выполняются от root.
+> `awg-client` проверяет аргументы и восстанавливает только собственные резервные копии. Но через него `awgweb` всё равно управляет VPN и обновлением системы, поэтому берегите доступ к панели.
 
 ## 3. Python и зависимости
 
@@ -87,13 +87,23 @@ sudo -u awgweb -H /home/awgweb/venv/bin/pip install -r /home/awgweb/requirements
 sudo -u awgweb -H /home/awgweb/venv/bin/streamlit --version
 ```
 
-Версия Streamlit закреплена в [`requirements.txt`](requirements.txt): 1.65.0 — последняя с поддержкой Python 3.10. Кроме того, панель использует параметр `use_container_width`, который Streamlit объявил устаревшим и может убрать в новых версиях.
+Версия Streamlit закреплена в [`requirements.txt`](requirements.txt): 1.65.0 — последняя с поддержкой Python 3.10.
 
-## 4. Настройки Streamlit
+## 4. Пароль и настройки Streamlit
 
 ```bash
 sudo install -d -o awgweb -g awgweb -m 700 /home/awgweb/.streamlit
-sudo install -o awgweb -g awgweb -m 600 /dev/null /home/awgweb/.streamlit/secrets.toml
+sudo -u awgweb touch /home/awgweb/.streamlit/secrets.toml
+sudo chmod 600 /home/awgweb/.streamlit/secrets.toml
+sudo nano /home/awgweb/.streamlit/secrets.toml
+```
+
+Задайте логин и свой надёжный пароль. Пока их нет, войти в панель нельзя:
+
+```toml
+[auth]
+username = "admin"
+password = "ваш-надёжный-пароль"
 ```
 
 Необязательно: отключите сбор статистики.
@@ -105,21 +115,11 @@ gatherUsageStats = false
 EOF
 ```
 
-## 5. Установка панели и пароль
+## 5. Установка панели
 
 ```bash
 sudo install -o awgweb -g awgweb -m 600 ~/wg-client/amneziawg/web-panel/awg_web.py /home/awgweb/awg_web.py
-sudo nano /home/awgweb/awg_web.py
 ```
-
-**Обязательно замените пароль** в начале файла:
-
-```python
-APP_USERNAME = "admin"
-APP_PASSWORD = "change_me_strong_password"  # <-- поменяй
-```
-
-Меняйте пароль только в `/home/awgweb/awg_web.py`, а не в папке репозитория, чтобы случайно его не опубликовать.
 
 ## 6. Пробный запуск
 
@@ -169,22 +169,20 @@ sudo ufw status
 
 **Settings** — перезапуск (Reload), обновление системы (Maintenance), восстановление (Restore) и очистка (Clean).
 
-- Maintenance, Restore и Clean без галочки `dry-run` или `--yes` завершатся ошибкой: скрипт ждёт подтверждения, а ввести его в панели нельзя.
-- С галочкой `--yes` действие выполняется сразу, без подтверждения.
+- Для Maintenance, Restore и Clean отметьте `dry-run` (показать, что будет сделано) или «Подтверждаю» (выполнить сразу).
 - Clean удаляет только экспортированные и лишние файлы конфигов. Клиентов, созданных установщиком, она не трогает, [подробнее об очистке](../README.md#очистка-прочитайте-перед-запуском).
 - Долгие обновления надёжнее запускать в терминале через `sudo awg-client maint`: панель ждёт не более 20 минут.
 
 ## 10. Обновление
 
-Копирование `awg_web.py` сбрасывает пароль на значение из репозитория, поэтому сервис запускается только после его замены:
-
 ```bash
 git -C ~/wg-client pull
-sudo systemctl stop awgweb
+sudo install -m 755 ~/wg-client/amneziawg/awg-client.sh /usr/local/bin/awg-client
 sudo install -o awgweb -g awgweb -m 600 ~/wg-client/amneziawg/web-panel/awg_web.py /home/awgweb/awg_web.py
-sudo nano /home/awgweb/awg_web.py
-sudo systemctl start awgweb
+sudo systemctl restart awgweb
 ```
+
+Пароль хранится отдельно и при обновлении не меняется. Если раньше он был записан в самом `awg_web.py`, сначала перенесите его в `secrets.toml`, как в [разделе 4](#4-пароль-и-настройки-streamlit).
 
 Если изменился `requirements.txt`, скопируйте его и повторите установку зависимостей из [раздела 3](#3-python-и-зависимости).
 
@@ -209,6 +207,10 @@ sudo apt install -y python3-pip python3-venv
 ### Терминал ждёт закрытия кавычки
 
 Многострочная команда вставилась не полностью. Нажмите `Ctrl+C` и вставьте команды по одной.
+
+### Вход не настроен
+
+В `/home/awgweb/.streamlit/secrets.toml` нет секции `[auth]` с `username` и `password`. Заполните файл по [разделу 4](#4-пароль-и-настройки-streamlit) и перезапустите панель: `sudo systemctl restart awgweb`.
 
 ### Не удалось получить список клиентов
 

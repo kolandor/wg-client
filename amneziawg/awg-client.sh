@@ -154,13 +154,12 @@ export_to_home() {
 
   local dst="${home_dir}/client-${name}.conf"
 
+  # Пишем с правами пользователя, а не root: иначе через symlink в его папке
+  # можно было бы перезаписать системный файл.
   {
     export_marker_line
     cat "$conf_src"
-  } > "$dst"
-
-  chown "${user}:${user}" "$dst"
-  chmod 600 "$dst"
+  } | runuser -u "$user" -- sh -c 'umask 077; rm -f -- "$1"; cat > "$1"' sh "$dst"
 
   local lan_ip
   lan_ip="$(detect_lan_ip)"
@@ -238,7 +237,7 @@ help_text() {
   echo "      Restore server config from a backup file."
   echo "      - 'restore' or 'restore list' shows available backups."
   echo "      - 'restore <N>' restores by number from the list."
-  echo "      - 'restore <backup-file>' restores by exact filename."
+  echo "      - 'restore <backup-file>' restores by full path from the list."
   echo "      Options:"
   echo "        --dry-run   Show what would be restored, without changing anything."
   echo "        --yes       Do not ask for confirmation."
@@ -289,6 +288,7 @@ cmd_add() {
         mode="split"
         lan_cidr="${2:-}"
         [[ -n "$lan_cidr" ]] || die "--split requires LAN_CIDR (e.g., 192.168.1.0/24)."
+        [[ "$lan_cidr" =~ ^[0-9a-fA-F:.]+/[0-9]+(,\ *[0-9a-fA-F:.]+/[0-9]+)*$ ]] || die "Invalid LAN_CIDR: $lan_cidr"
         shift 2
         ;;
       --home)
@@ -308,7 +308,7 @@ cmd_add() {
   done
 
   # Prevent duplicates by marker in server config (installer format)
-  if grep -q -E "^### Client ${name}\$" "$AWG_CONF"; then
+  if grep -qxF "### Client ${name}" "$AWG_CONF"; then
     die "Client '${name}' already exists in server config: $AWG_CONF"
   fi
 
@@ -489,7 +489,7 @@ cmd_delete() {
   local conf_file
   conf_file="$(client_conf_path "$name")"
 
-  if ! grep -q -E "^### Client ${name}\$" "$AWG_CONF"; then
+  if ! grep -qxF "### Client ${name}" "$AWG_CONF"; then
     die "Client marker not found in server config: '### Client ${name}'"
   fi
 
@@ -497,7 +497,7 @@ cmd_delete() {
   cp -a "$AWG_CONF" "$bak"
 
   # Delete peer block and its trailing blank line
-  sed -i "/^### Client ${name}\$/,/^$/d" "$AWG_CONF"
+  sed -i "/^### Client ${name//./\\.}\$/,/^$/d" "$AWG_CONF"
 
   apply_changes
 
@@ -516,13 +516,13 @@ server_marked_clients() {
 # Проверка: есть ли marker для клиента в server config
 server_has_client_marker() {
   local name="$1"
-  grep -q -E "^### Client ${name}\$" "$AWG_CONF"
+  grep -qxF "### Client ${name}" "$AWG_CONF"
 }
 
 # Удалить peer block по marker "### Client NAME"
 server_remove_client_by_marker() {
   local name="$1"
-  sed -i "/^### Client ${name}\$/,/^$/d" "$AWG_CONF"
+  sed -i "/^### Client ${name//./\\.}\$/,/^$/d" "$AWG_CONF"
 }
 
 cmd_clean() {
@@ -687,7 +687,8 @@ print_backups() {
 }
 
 resolve_backup_arg() {
-  # Accepts a number (index in list) OR a path (exact filename).
+  # Accepts a number (index in list) OR a path (exact filename) from the backup list.
+  # Other files are rejected: PostUp from a restored config is executed as root.
   local arg="$1"
 
   if [[ "$arg" =~ ^[0-9]+$ ]]; then
@@ -700,8 +701,14 @@ resolve_backup_arg() {
   fi
 
   # Exact filename/path
-  [[ -f "$arg" ]] || die "Backup file not found: $arg"
-  echo "$arg"
+  local b
+  while IFS= read -r b; do
+    if [[ "$b" == "$arg" ]]; then
+      echo "$b"
+      return 0
+    fi
+  done < <(list_backups || true)
+  die "Not a backup of ${AWG_CONF}: $arg (see: sudo awg-client restore list)"
 }
 
 cmd_restore() {
