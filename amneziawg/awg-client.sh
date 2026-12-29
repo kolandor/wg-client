@@ -258,8 +258,8 @@ help_text() {
   echo "  ${c_green}reload${c_reset}"
   echo "      Reload AmneziaWG-related resources:"
   echo "        - sysctl --system"
-  echo "        - restart awg-quick@<iface>"
   echo "        - restart netfilter-persistent (if present)"
+  echo "        - restart awg-quick@<iface>"
   echo "        - show awg status"
   echo
 
@@ -876,17 +876,21 @@ cmd_reload() {
   sysctl --system >/dev/null 2>&1 || true
   ui_ok "sysctl applied (best effort)."
 
-  ui_info "Restarting AmneziaWG service: awg-quick@${SERVER_AWG_NIC} ..."
-  systemctl restart "awg-quick@${SERVER_AWG_NIC}"
-  ui_ok "awg-quick@${SERVER_AWG_NIC} restarted."
-
-  if systemctl list-unit-files | grep -q '^netfilter-persistent\.service'; then
+  # netfilter-persistent загружает сохранённые правила и стирает остальные, включая
+  # правила из PostUp. Поэтому он перезапускается, пока AmneziaWG остановлен.
+  if systemctl cat netfilter-persistent.service >/dev/null 2>&1; then
+    ui_info "Stopping AmneziaWG service: awg-quick@${SERVER_AWG_NIC} ..."
+    systemctl stop "awg-quick@${SERVER_AWG_NIC}" || true
     ui_info "Restarting netfilter-persistent ..."
     systemctl restart netfilter-persistent || true
     ui_ok "netfilter-persistent restart attempted."
   else
     ui_info "netfilter-persistent service not found (skipping)."
   fi
+
+  ui_info "Restarting AmneziaWG service: awg-quick@${SERVER_AWG_NIC} ..."
+  systemctl restart "awg-quick@${SERVER_AWG_NIC}"
+  ui_ok "awg-quick@${SERVER_AWG_NIC} restarted."
 
   ui_hr
   ui_info "Status:"
