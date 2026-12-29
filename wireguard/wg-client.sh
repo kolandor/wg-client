@@ -7,7 +7,7 @@ WG_CONF="/etc/wireguard/${WG_IFACE}.conf"
 WG_CLIENT_DIR="/etc/wireguard/clients"
 WG_NET_PREFIX="10.8.0"                 # 10.8.0.0/24
 WG_SERVER_PUB="/etc/wireguard/server.pub"
-SERVER_ENDPOINT="vpn.example.com:51820"
+SERVER_ENDPOINT="vpn.example.com:51820"  # <-- замените на свой адрес
 CLIENT_DNS="1.1.1.1"
 # ============================
 

@@ -1,0 +1,6 @@
+* text=auto
+
+# Эти файлы выполняются на Raspberry Pi: с CRLF bash и systemd их не запустят
+*.sh      text eol=lf
+*.py      text eol=lf
+*.service text eol=lf

@@ -1,0 +1,16 @@
+# Ключи и конфиги VPN: содержат приватные ключи
+*.conf
+*.conf.bak*
+*.key
+*.pub
+*.psk
+params
+
+# Секреты
+.env
+secrets.toml
+
+# Python
+venv/
+.venv/
+__pycache__/
